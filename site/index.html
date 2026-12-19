@@ -29,6 +29,13 @@
         <button data-v="support">Support</button>
       </div>
     </div>
+    <div class="row">
+      <div class="seg" id="tier" role="group" aria-label="Ranga">
+        <button data-v="platinum_plus">Platinum+</button>
+        <button data-v="emerald_plus">Emerald+</button>
+      </div>
+      <span class="muted" id="tierNote"></span>
+    </div>
   </section>
 
   <section id="hero" hidden></section>
@@ -36,14 +43,12 @@
   <nav class="tabs" id="tabs" hidden>
     <button data-v="matchups">Matchupy</button>
     <button data-v="build">Build i runy</button>
+    <button data-v="tierlist">Tier lista</button>
   </nav>
 
   <section id="matchups" hidden>
+    <div id="pair" class="card pair" hidden></div>
     <div class="row filters">
-      <div class="seg" id="tier" role="group" aria-label="Ranga">
-        <button data-v="platinum_plus">Platinum+</button>
-        <button data-v="emerald_plus">Emerald+</button>
-      </div>
       <label class="sel">Min. gier
         <select id="minGames">
           <option>100</option><option>200</option><option selected>300</option><option>500</option><option>1000</option>
@@ -59,27 +64,41 @@
     <div class="lists">
       <div class="col">
         <h2 class="bad">Kto kontruje <span class="cname"></span></h2>
-        <p class="hint">Winrate przeciwnika w tym matchupie</p>
+        <p class="hint">Winrate przeciwnika w tym matchupie. Kliknij wiersz, żeby zobaczyć build pod ten matchup.</p>
         <ol id="counters"></ol>
         <button class="more" data-list="counters">Pokaż wszystkie</button>
       </div>
       <div class="col">
         <h2 class="good"><span class="cname"></span> wygrywa z</h2>
-        <p class="hint">Winrate <span class="cname"></span> w tym matchupie</p>
+        <p class="hint">Winrate <span class="cname"></span> w tym matchupie. Kliknij wiersz, żeby zobaczyć build pod ten matchup.</p>
         <ol id="beats"></ol>
         <button class="more" data-list="beats">Pokaż wszystkie</button>
       </div>
     </div>
   </section>
 
-  <section id="build" hidden></section>
+  <section id="buildWrap" hidden>
+    <div id="vsChips" class="chips"></div>
+    <div id="build"></div>
+  </section>
+
+  <section id="tierlist" hidden>
+    <p class="hint" id="tlHint"></p>
+    <table class="tl">
+      <thead><tr>
+        <th data-s="rank">#</th><th data-s="name" class="l">Postać</th><th data-s="tier">Tier</th>
+        <th data-s="wr">Winrate</th><th data-s="pr">Pick</th><th data-s="br">Ban</th><th data-s="games" class="hide-m">Gry</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
 
   <p id="empty" class="muted" hidden></p>
 </main>
 
 <footer class="muted">
   <p>Listy matchupów są domyślnie posortowane po winrate, bo to on decyduje o wyborze w lobby. <b>Δ</b> to delta Δ2 z LoLalytics: o ile punktów procentowych matchup odbiega od wyniku, którego należałoby się spodziewać po ogólnej sile obu postaci. Wyszarzone wiersze mają mniej niż 1000 gier, więc traktuj je ostrożnie.</p>
-  <p>Buildy i runy to najczęściej wybierane zestawy w Platinum+ na danej roli. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, ikony: Riot Data Dragon. Odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
+  <p>Buildy i runy to najczęściej wybierane zestawy w Platinum+ na danej roli. Buildy pod matchup są liczone dla 5 najczęstszych przeciwników każdej postaci i odświeżane raz dziennie rano; dla pozostałych par jest link do LoLalytics. Strzałki w tier liście i przy postaci pokazują zmianę względem poprzedniego patcha. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, ikony: Riot Data Dragon. Odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
 </footer>
 <script src="app.js"></script>
 </body>

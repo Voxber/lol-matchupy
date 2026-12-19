@@ -6,9 +6,12 @@ const TIER_NAME = { platinum_plus: "Platinum+", emerald_plus: "Emerald+" };
 const TOP_N = 10;
 const DD = "https://ddragon.leagueoflegends.com/cdn";
 
-const state = { champ: null, lane: "middle", tier: "platinum_plus", tab: "matchups", minGames: 300, sort: "wr", expanded: {} };
+const state = { champ: null, lane: "middle", tier: "platinum_plus", tab: "matchups", vs: null, pair: null,
+  minGames: 300, sort: "wr", expanded: {}, tlSort: "rank", tlAsc: true };
 let meta = null;
 let builds = null;
+let tierlist = null;
+const vsData = {};
 const tierData = {};
 let champList = []; // [{key, name, norm}]
 
@@ -32,20 +35,46 @@ async function loadTier(t) {
   if (!tierData[t]) tierData[t] = await (await fetch(`data/${t}.json?v=${encodeURIComponent(meta.updated)}`)).json();
   return tierData[t];
 }
+async function loadTierlist() {
+  if (!tierlist) tierlist = await (await fetch(`data/tierlist.json?v=${encodeURIComponent(meta.updated)}`)).json();
+  return tierlist;
+}
+async function loadVs(lane) {
+  if (!(lane in vsData)) {
+    try {
+      const r = await fetch(`data/vs/${lane}.json?v=${encodeURIComponent(meta.updated)}`);
+      vsData[lane] = r.ok ? (await r.json()).builds : {};
+    } catch { vsData[lane] = {}; }
+  }
+  return vsData[lane];
+}
+const vsBuild = async (lane, a, b) => (await loadVs(lane))[a]?.[b];
+const lolalyticsVs = (a, b, lane) => `https://lolalytics.com/lol/${a}/vs/${b}/build/?lane=${lane}&vslane=${lane}&tier=${meta.buildTier}`;
+
+// Strzałka zmiany względem poprzedniego patcha.
+function trend(cur, prev, unit = "") {
+  if (prev == null || cur == null) return "";
+  const d = cur - prev;
+  if (Math.abs(d) < 0.1) return `<span class="tr eq" title="bez zmian względem ${esc(meta.prevPatch)}">•</span>`;
+  return `<span class="tr ${d > 0 ? "up" : "down"}" title="${esc(meta.prevPatch)}: ${fmt(prev, 2)}${unit}">${d > 0 ? "▲" : "▼"}${fmt(Math.abs(d))}</span>`;
+}
+
 async function loadBuilds() {
   if (!builds) builds = await (await fetch(`data/builds.json?v=${encodeURIComponent(meta.updated)}`)).json();
   return builds;
 }
 
 function readHash() {
-  const [c, l, t, tab] = decodeURIComponent(location.hash.slice(1)).split("/");
+  const [c, l, t, tab, vs] = decodeURIComponent(location.hash.slice(1)).split("/");
   if (c && meta.champions[c]) state.champ = c;
   if (l && LANE_NAME[l]) state.lane = l;
   if (t && TIER_NAME[t]) state.tier = t;
-  if (tab === "build" || tab === "matchups") state.tab = tab;
+  if (["build", "matchups", "tierlist"].includes(tab)) state.tab = tab;
+  state.vs = vs && meta.champions[vs] ? vs : null;
 }
 function writeHash() {
-  if (state.champ) history.replaceState(null, "", `#${state.champ}/${state.lane}/${state.tier}/${state.tab}`);
+  const vs = state.tab === "build" && state.vs ? `/${state.vs}` : "";
+  history.replaceState(null, "", `#${state.champ || ""}/${state.lane}/${state.tier}/${state.tab}${vs}`);
 }
 function setSeg(id, v) {
   $$(`#${id} button`).forEach((b) => b.classList.toggle("on", b.dataset.v === v));
@@ -69,6 +98,9 @@ function showGrid(show) {
 function pick(k) {
   state.champ = k;
   state.expanded = {};
+  state.vs = null;
+  state.pair = null;
+  if (state.tab === "tierlist") state.tab = "matchups";
   if (!shares(k)[state.lane] && mainLane(k)) state.lane = mainLane(k);
   showGrid(false);
   $("#q").blur();
@@ -79,7 +111,8 @@ function pick(k) {
 function rowHtml(key, wr, n, d, bad) {
   const low = n < 1000 ? " low" : "";
   const width = Math.max(2, Math.min(100, (wr - 35) * (100 / 30))); // 35%..65% -> 0..100
-  return `<li class="m${low}" data-k="${key}" title="Kliknij, aby zobaczyć ${esc(name(key))}">
+  const sel = state.pair === key ? " sel" : "";
+  return `<li class="m${low}${sel}" data-k="${key}" title="Kliknij, aby zobaczyć matchup z ${esc(name(key))}">
     ${img(champIcon(key))}
     <span class="nm">${esc(name(key))}</span>
     <span class="nums">${fmt(wr)}% <span class="${d >= 0 ? "pos" : "neg"}">Δ ${sign(d)}</span><small>${games(n)} gier</small></span>
@@ -108,7 +141,27 @@ async function renderMatchups() {
   };
   fill("counters", counters, true);
   fill("beats", beats, false);
+  await renderPair(entry);
   return true;
+}
+
+async function renderPair(entry) {
+  const el = $("#pair");
+  const o = state.pair;
+  const row = o && entry.vs.find((r) => r[0] === o);
+  if (!row) { el.hidden = true; return; }
+  const c = state.champ;
+  const [mine, theirs] = [await vsBuild(state.lane, c, o), await vsBuild(state.lane, o, c)];
+  const btn = (a, b, has) => has
+    ? `<button class="act" data-build="${a}|${b}">${img(champIcon(a))} Build ${esc(name(a))} na ${esc(name(b))}</button>`
+    : `<a class="act ext" href="${lolalyticsVs(a, b, state.lane)}" target="_blank" rel="noopener">${img(champIcon(a))} Build ${esc(name(a))} na ${esc(name(b))} ↗</a>`;
+  el.innerHTML = `<div class="pairhead">${img(champIcon(c))}<b>${esc(name(c))}</b><span class="muted">vs</span>${img(champIcon(o))}<b>${esc(name(o))}</b>
+      <span class="pairwr">${esc(name(c))}: <b class="${row[1] >= 50 ? "pos" : "neg"}">${fmt(row[1])}%</b> · ${games(row[2])} gier</span>
+      <button class="x" id="pairClose" aria-label="Zamknij">×</button></div>
+    <div class="acts">${btn(c, o, mine)}${btn(o, c, theirs)}
+      <button class="act" data-open="${o}">${img(champIcon(o))} Pokaż matchupy ${esc(name(o))}</button></div>
+    ${mine || theirs ? "" : `<p class="hint">Ta para nie jest w 5 najczęstszych matchupach, więc build otwiera się na LoLalytics.</p>`}`;
+  el.hidden = false;
 }
 
 // ---------- build ----------
@@ -144,11 +197,26 @@ function skillsHtml(order) {
 }
 const stat = (wr, n) => `<small>WR ${fmt(wr)}% · ${games(n)} gier</small>`;
 
+async function renderVsChips() {
+  const opps = Object.keys((await loadVs(state.lane))[state.champ] || {});
+  const chips = $("#vsChips");
+  if (!opps.length) { chips.innerHTML = ""; return; }
+  chips.innerHTML = `<span class="muted">Build pod:</span>
+    <button class="chip${state.vs ? "" : " on"}" data-vs="">Ogólny</button>` +
+    opps.map((o) => `<button class="chip${state.vs === o ? " on" : ""}" data-vs="${o}">${img(champIcon(o))}vs ${esc(name(o))}</button>`).join("") +
+    `<span class="muted chipnote">5 najczęstszych przeciwników</span>`;
+}
+
 async function renderBuild() {
-  const b = (await loadBuilds())[state.lane]?.[state.champ];
+  const general = (await loadBuilds())[state.lane]?.[state.champ];
   const el = $("#build");
-  if (!b) return false;
-  el.innerHTML = `
+  if (!general) return false;
+  await renderVsChips();
+  const vb = state.vs ? await vsBuild(state.lane, state.champ, state.vs) : null;
+  if (state.vs && !vb) state.vs = null;
+  const b = vb || general;
+  el.innerHTML = (vb ? `<div class="card wide vshead">${img(champIcon(state.champ))}<b>${esc(name(state.champ))}</b> vs ${img(champIcon(state.vs))}<b>${esc(name(state.vs))}</b>
+      <span class="muted">winrate ${fmt(vb.wr)}% · ${games(vb.n)} gier · ${TIER_NAME[meta.buildTier]}</span></div>` : "") + `
     <div class="card">
       <h3>Runy ${stat(b.runes.wr, b.runes.n)}</h3>
       ${treeHtml(b.runes.pri, true)}
@@ -167,8 +235,9 @@ async function renderBuild() {
       <div class="items">${itemsHtml(b.start.set, false)}</div>
     </div>
     <div class="card">
-      <h3>Główny build ${stat(b.core.wr, b.core.n)}</h3>
+      <h3>Główny build ${b.core.wr != null ? stat(b.core.wr, b.core.n) : "<small>kolejne przedmioty, WR · gry</small>"}</h3>
       <div class="items">${itemsHtml(b.core.set, true)}</div>
+      ${b.core.items ? `<div class="hint">${b.core.items.map(([id, wr, n]) => `${esc(itemName(id))}: ${fmt(wr)}% · ${games(n)}`).join("<br>")}</div>` : ""}
     </div>
     <div class="card wide">
       <h3>Kolejne przedmioty <small>najczęstsze wybory, WR · gry</small></h3>
@@ -181,53 +250,98 @@ async function renderBuild() {
   return true;
 }
 
+// ---------- tier lista ----------
+async function renderTierlist() {
+  const data = (await loadTierlist())[state.tier]?.[state.lane] || {};
+  const rows = Object.entries(data)
+    .filter(([k]) => shares(k)[state.lane])
+    .map(([k, r]) => ({ k, name: name(k), rank: r[0], tier: r[1], wr: r[2], pr: r[3], br: r[4], games: r[5], pwr: r[6], ppr: r[7], prank: r[8] }));
+  const tierOrder = (t) => "S+ S S- A+ A A- B+ B B- C+ C C- D+ D D-".split(" ").indexOf(t);
+  const val = (r) => state.tlSort === "name" ? r.name : state.tlSort === "tier" ? tierOrder(r.tier) : r[state.tlSort];
+  rows.sort((a, b) => {
+    const x = val(a), y = val(b);
+    const c = typeof x === "string" ? x.localeCompare(y) : x - y;
+    return state.tlAsc ? c : -c;
+  });
+  $("#tlHint").textContent = `${LANE_NAME[state.lane]} · ${TIER_NAME[state.tier]} · patch ${meta.patch}. Strzałki: zmiana względem patcha ${meta.prevPatch}. Kliknij nagłówek, żeby posortować, a postać, żeby zobaczyć jej matchupy.`;
+  $$("#tierlist th").forEach((th) => th.classList.toggle("on", th.dataset.s === state.tlSort));
+  $("#tierlist tbody").innerHTML = rows.map((r, i) => `<tr data-k="${r.k}">
+      <td class="muted">${i + 1}</td>
+      <td class="l"><span class="tlc">${img(champIcon(r.k))}${esc(r.name)}</span></td>
+      <td><span class="tb t-${r.tier[0]}">${esc(r.tier)}</span></td>
+      <td>${fmt(r.wr, 2)}% ${trend(r.wr, r.pwr, "%")}</td>
+      <td>${fmt(r.pr, 1)}% ${trend(r.pr, r.ppr, "%")}</td>
+      <td>${fmt(r.br, 1)}%</td>
+      <td class="hide-m">${games(r.games)}</td></tr>`).join("");
+  return rows.length > 0;
+}
+
 // ---------- główny render ----------
 async function render() {
   setSeg("lane", state.lane);
+  setSeg("tier", state.tier);
   setSeg("tabs", state.tab);
+  writeHash();
   const empty = $("#empty");
-  const hide = () => { $("#hero").hidden = $("#tabs").hidden = $("#matchups").hidden = $("#build").hidden = true; };
-  if (!state.champ) {
-    hide();
+  const sections = { matchups: "#matchups", build: "#buildWrap", tierlist: "#tierlist" };
+  Object.entries(sections).forEach(([t, sel]) => { if (t !== state.tab) $(sel).hidden = true; });
+  $("#tabs").hidden = false;
+  $("#tierNote").textContent = state.tab === "build" ? "Buildy zawsze z Platinum+" : "";
+
+  if (state.champ) {
+    $("#q").value = name(state.champ);
+    $("#qIcon").src = champIcon(state.champ);
+    $("#qIcon").hidden = false;
+    $$("#lane button").forEach((b) => b.classList.toggle("na", !shares(state.champ)[b.dataset.v]));
+    $$(".cname").forEach((e) => (e.textContent = name(state.champ)));
+  } else {
     $$("#lane button").forEach((b) => b.classList.remove("na"));
     $("#qIcon").hidden = true;
-    empty.hidden = false;
-    empty.textContent = "Wybierz postać, swoją albo przeciwnika. W zakładce Matchupy zobaczysz, kto ją kontruje i z kim wygrywa, a w zakładce Build i runy, jak ją budować.";
+  }
+
+  if (state.tab === "tierlist") {
+    $("#hero").hidden = true;
+    const ok = await renderTierlist();
+    $("#tierlist").hidden = !ok;
+    empty.hidden = ok;
+    if (!ok) empty.textContent = "Brak danych tier listy dla tej roli.";
     return;
   }
-  writeHash();
-  $("#q").value = name(state.champ);
-  $("#qIcon").src = champIcon(state.champ);
-  $("#qIcon").hidden = false;
-  $$("#lane button").forEach((b) => b.classList.toggle("na", !shares(state.champ)[b.dataset.v]));
-  $$(".cname").forEach((e) => (e.textContent = name(state.champ)));
+
+  if (!state.champ) {
+    $("#hero").hidden = true;
+    $(sections[state.tab]).hidden = true;
+    empty.hidden = false;
+    empty.textContent = "Wybierz postać, swoją albo przeciwnika. W zakładce Matchupy zobaczysz, kto ją kontruje i z kim wygrywa, w zakładce Build i runy, jak ją budować (także pod konkretnego przeciwnika), a Tier lista pokazuje najsilniejsze postacie na roli.";
+    return;
+  }
 
   const bl = (await loadBuilds())[state.lane]?.[state.champ];
+  const tl = (await loadTierlist())[state.tier]?.[state.lane]?.[state.champ];
   const hero = $("#hero");
   hero.hidden = false;
   hero.innerHTML = `${img(champIcon(state.champ), "", name(state.champ))}
-    <div><h2>${esc(name(state.champ))} · ${LANE_NAME[state.lane]}${bl && bl.tier ? `<span class="badge">${esc(bl.tier)}</span>` : ""}</h2>
-    <div class="muted">${bl ? `Winrate ${fmt(bl.wr, 2)}% · pick rate ${fmt(bl.pr, 2)}% · ${games(bl.n)} gier · ${TIER_NAME[meta.buildTier]}` : ""}</div></div>`;
+    <div><h2>${esc(name(state.champ))} · ${LANE_NAME[state.lane]}${tl ? `<span class="badge">${esc(tl[1])}</span>` : ""}</h2>
+    <div class="muted">${tl ? `Winrate ${fmt(tl[2], 2)}% ${trend(tl[2], tl[6], "%")} · pick rate ${fmt(tl[3], 1)}% ${trend(tl[3], tl[7], "%")} · ban rate ${fmt(tl[4], 1)}% · ${TIER_NAME[state.tier]}`
+      : bl ? `Winrate ${fmt(bl.wr, 2)}% · pick rate ${fmt(bl.pr, 2)}% · ${TIER_NAME[meta.buildTier]}` : ""}</div></div>`;
 
-  $("#tabs").hidden = false;
   let ok;
   if (state.tab === "matchups") {
-    $("#build").hidden = true;
     ok = await renderMatchups();
     $("#matchups").hidden = !ok;
   } else {
-    $("#matchups").hidden = true;
     ok = await renderBuild();
-    $("#build").hidden = !ok;
+    $("#buildWrap").hidden = !ok;
   }
+  writeHash();
   if (ok) { empty.hidden = true; return; }
 
   const main = mainLane(state.champ);
   empty.hidden = false;
   empty.innerHTML = `${esc(name(state.champ))} prawie nie gra na roli ${LANE_NAME[state.lane]} (poniżej 3% gier), więc nie ma tu wiarygodnych danych.` +
     (main && main !== state.lane ? ` <a href="#" id="switchLane">Pokaż ${LANE_NAME[main]}</a>.` : "");
-  const s = $("#switchLane");
-  if (s) s.onclick = (e) => { e.preventDefault(); state.lane = main; render(); };
+  const sw = $("#switchLane");
+  if (sw) sw.onclick = (e) => { e.preventDefault(); state.lane = main; render(); };
 }
 
 async function init() {
@@ -257,7 +371,7 @@ async function init() {
     if (state.champ && !e.target.closest(".controls")) { showGrid(false); q.value = name(state.champ); }
   });
 
-  $("#lane").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.v; if (v) { state.lane = v; render(); } });
+  $("#lane").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.v; if (v) { state.lane = v; state.vs = null; state.pair = null; render(); } });
   $("#tier").addEventListener("click", (e) => { const v = e.target.dataset.v; if (v) { state.tier = v; render(); } });
   $("#tabs").addEventListener("click", (e) => { const v = e.target.dataset.v; if (v) { state.tab = v; render(); } });
   $("#minGames").addEventListener("change", (e) => { state.minGames = +e.target.value; render(); });
@@ -267,10 +381,39 @@ async function init() {
   }));
   $("#matchups").addEventListener("click", (e) => {
     const li = e.target.closest("li.m");
-    if (li) { pick(li.dataset.k); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    if (li) {
+      state.pair = state.pair === li.dataset.k ? null : li.dataset.k;
+      render().then(() => { if (state.pair) $("#pair").scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+      return;
+    }
+    if (e.target.closest("#pairClose")) { state.pair = null; render(); return; }
+    const b = e.target.closest("[data-build]");
+    if (b) {
+      const [a, o] = b.dataset.build.split("|");
+      state.champ = a; state.vs = o; state.pair = null; state.tab = "build"; state.expanded = {};
+      render(); window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const op = e.target.closest("[data-open]");
+    if (op) { pick(op.dataset.open); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  });
+  $("#vsChips").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip");
+    if (c) { state.vs = c.dataset.vs || null; render(); }
+  });
+  $("#tierlist").addEventListener("click", (e) => {
+    const th = e.target.closest("th");
+    if (th) {
+      const s = th.dataset.s;
+      if (state.tlSort === s) state.tlAsc = !state.tlAsc;
+      else { state.tlSort = s; state.tlAsc = ["rank", "name", "tier"].includes(s); }
+      render(); return;
+    }
+    const tr = e.target.closest("tr[data-k]");
+    if (tr) { pick(tr.dataset.k); window.scrollTo({ top: 0, behavior: "smooth" }); }
   });
   window.addEventListener("hashchange", () => { readHash(); render(); });
-  showGrid(!state.champ);
+  showGrid(!state.champ && state.tab !== "tierlist");
   render();
 }
 
