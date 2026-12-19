@@ -1,0 +1,76 @@
+name: Aktualizacja danych
+
+on:
+  schedule:
+    # 5:15 i 17:15 UTC = 6:15 i 18:15 czasu polskiego zimą (7:15 i 19:15 latem)
+    - cron: "15 5,17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Pobiera do katalogu tymczasowego: przy błędzie stare dane na stronie zostają nietknięte.
+      - name: Pobierz dane z LoLalytics
+        run: python scraper/scrape.py --out "$RUNNER_TEMP/data"
+
+      - name: Zapisz dane w repo
+        run: |
+          cp "$RUNNER_TEMP"/data/*.json site/data/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data
+          if git diff --cached --quiet; then
+            echo "Brak zmian w danych."
+          else
+            git commit -m "Dane: $(date -u +'%Y-%m-%d %H:%M') UTC"
+            git push
+          fi
+
+      - name: Zamknij otwarte alerty
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in $(gh issue list --label scraper-alert --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Pobieranie znowu działa: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          done
+
+      - name: Alert o awarii
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh label create scraper-alert --color d73a4a --description "Pobieranie danych nie działa" 2>/dev/null || true
+          OPEN=$(gh issue list --label scraper-alert --state open --json number --jq '.[0].number')
+          if [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" --body "Kolejna nieudana próba: $RUN"
+          else
+            gh issue create --label scraper-alert \
+              --title "Pobieranie danych z LoLalytics nie działa" \
+              --body "Workflow nie pobrał danych: $RUN. Strona dalej pokazuje ostatnie poprawne dane. Najczęstsza przyczyna to zmiana układu strony LoLalytics, wtedy trzeba poprawić scraper/scrape.py."
+          fi
+
+  deploy:
+    needs: scrape
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

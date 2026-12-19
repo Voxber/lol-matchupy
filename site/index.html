@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoL matchupy: kontry na top i mid</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>LoL matchupy</h1>
+  <p id="meta" class="muted">Ładowanie danych…</p>
+</header>
+
+<main>
+  <section class="controls">
+    <div class="search">
+      <input id="q" type="search" placeholder="Wpisz postać, np. Ahri" autocomplete="off" spellcheck="false" aria-label="Postać">
+      <ul id="suggest" role="listbox" hidden></ul>
+    </div>
+    <div class="row">
+      <div class="seg" id="lane" role="group" aria-label="Linia">
+        <button data-v="top">Top</button>
+        <button data-v="middle">Mid</button>
+      </div>
+      <div class="seg" id="tier" role="group" aria-label="Ranga">
+        <button data-v="platinum_plus">Platinum+</button>
+        <button data-v="emerald_plus">Emerald+</button>
+      </div>
+      <label class="sel">Min. gier
+        <select id="minGames">
+          <option>100</option><option>200</option><option selected>300</option><option>500</option><option>1000</option>
+        </select>
+      </label>
+      <label class="sel">Sortuj
+        <select id="sort">
+          <option value="wr" selected>Winrate</option>
+          <option value="d2">Δ (przewaga)</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <section id="hero" hidden></section>
+
+  <section class="lists" id="lists" hidden>
+    <div class="col">
+      <h2 class="bad">Kto kontruje <span class="cname"></span></h2>
+      <p class="hint">Winrate przeciwnika w tym matchupie</p>
+      <ol id="counters"></ol>
+      <button class="more" data-list="counters">Pokaż wszystkie</button>
+    </div>
+    <div class="col">
+      <h2 class="good"><span class="cname"></span> wygrywa z</h2>
+      <p class="hint">Winrate <span class="cname"></span> w tym matchupie</p>
+      <ol id="beats"></ol>
+      <button class="more" data-list="beats">Pokaż wszystkie</button>
+    </div>
+  </section>
+
+  <p id="empty" class="muted" hidden></p>
+</main>
+
+<footer class="muted">
+  <p>Domyślnie listy są posortowane po winrate w matchupie, bo to on decyduje o wyborze w lobby. <b>Δ</b> to delta Δ2 z LoLalytics: o ile punktów procentowych matchup odbiega od wyniku, którego należałoby się spodziewać po ogólnej sile obu postaci. Lepiej niż sam winrate pokazuje, czy postać naprawdę kontruje, czy jest po prostu silna w tym patchu.</p>
+  <p>Wyszarzone wiersze mają mniej niż 1000 gier, więc traktuj je ostrożnie. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
