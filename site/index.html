@@ -78,7 +78,16 @@
   </section>
 
   <section id="buildWrap" hidden>
-    <div id="vsChips" class="chips"></div>
+    <div class="vspick">
+      <span class="muted">Build pod:</span>
+      <button class="chip" id="vsGeneral">Ogólny</button>
+      <div class="vsbox">
+        <img id="vsIcon" class="qicon small" alt="" hidden>
+        <input id="vsQ" type="search" placeholder="…albo wpisz przeciwnika" autocomplete="off" spellcheck="false" aria-label="Przeciwnik">
+        <button class="x" id="vsClear" aria-label="Wyczyść" hidden>×</button>
+        <ul id="vsList" class="vslist" hidden></ul>
+      </div>
+    </div>
     <div id="build"></div>
   </section>
 
@@ -98,7 +107,7 @@
 
 <footer class="muted">
   <p>Listy matchupów są domyślnie posortowane po winrate, bo to on decyduje o wyborze w lobby. <b>Δ</b> to delta Δ2 z LoLalytics: o ile punktów procentowych matchup odbiega od wyniku, którego należałoby się spodziewać po ogólnej sile obu postaci. Wyszarzone wiersze mają mniej niż 1000 gier, więc traktuj je ostrożnie.</p>
-  <p>Buildy i runy to najczęściej wybierane zestawy w Platinum+ na danej roli. Buildy pod matchup są liczone dla 5 najczęstszych przeciwników każdej postaci i odświeżane raz dziennie rano; dla pozostałych par jest link do LoLalytics. Strzałki w tier liście i przy postaci pokazują zmianę względem poprzedniego patcha. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, ikony: Riot Data Dragon. Odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
+  <p>Buildy i runy to najczęściej wybierane zestawy w Platinum+ na danej roli. Buildy pod matchup są liczone dla każdej pary z co najmniej 1000 gier w Platinum+ i odświeżane partiami co rano (każda para mniej więcej co 3 dni); dla rzadszych par jest link do LoLalytics. Strzałki w tier liście i przy postaci pokazują zmianę względem poprzedniego patcha. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, ikony: Riot Data Dragon. Odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
 </footer>
 <script src="app.js"></script>
 </body>

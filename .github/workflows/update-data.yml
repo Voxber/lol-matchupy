@@ -3,15 +3,19 @@ name: Aktualizacja danych
 on:
   schedule:
     # 5:15 i 17:15 UTC = 6:15 i 18:15 czasu polskiego zimą (7:15 i 19:15 latem).
-    # Poranny przebieg pobiera też buildy pod matchupy (dłuższy, ok. 60 min).
+    # Poranny przebieg odświeża też partię 2500 buildów pod matchupy (dłuższy, ok. 75 min).
     - cron: "15 5 * * *"
     - cron: "15 17 * * *"
   workflow_dispatch:
     inputs:
       vs_builds:
-        description: "Pobierz też buildy pod matchupy (ok. +35 min)"
+        description: "Odśwież też buildy pod matchupy"
         type: boolean
         default: false
+      vs_budget:
+        description: "Ile par odświeżyć (2500 ≈ 50 min; wszystkie ≈ 7500, ok. 2,5 h)"
+        type: string
+        default: "2500"
 
 permissions:
   contents: write
@@ -24,7 +28,7 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
 
@@ -37,7 +41,7 @@ jobs:
         run: |
           ARGS=""
           if [ "${{ github.event.schedule }}" = "15 5 * * *" ] || [ "${{ inputs.vs_builds }}" = "true" ]; then
-            ARGS="--vs-builds"
+            ARGS="--vs-builds --vs-budget ${{ inputs.vs_budget || '2500' }}"
           fi
           python scraper/scrape.py --out "$RUNNER_TEMP/data" $ARGS
 

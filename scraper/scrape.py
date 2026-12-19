@@ -30,9 +30,10 @@ BUILD_TIER = "platinum_plus"
 # Postać trafia do danej linii, jeśli gra tam co najmniej tyle % swoich gier.
 MIN_LANE_SHARE = 3.0
 DELAY_S = 0.7
-# Buildy pod matchup: tyle najczęstszych przeciwników na postać i rolę, z co najmniej tyloma grami.
-VS_TOP = 5
-VS_MIN_GAMES = 300
+# Buildy pod matchup: wszystkie pary z co najmniej tyloma grami (mniej to statystyczny szum).
+# Jeden przebieg odświeża najwyżej VS_BUDGET par: najpierw brakujące, potem z poprzedniego patcha, potem najstarsze.
+VS_MIN_GAMES = 1000
+VS_BUDGET = 2500
 TIER_LETTERS = ["", "S+", "S", "S-", "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-"]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lol-matchupy/1.0 (prywatny projekt, 2x dziennie)"
 
@@ -204,7 +205,9 @@ def main():
     ap.add_argument("--out", default="site/data")
     ap.add_argument("--limit", type=int, default=0, help="tylko N pierwszych postaci (test)")
     ap.add_argument("--vs-builds", action="store_true",
-                    help="pobierz też buildy pod najczęstsze matchupy (ok. +1800 zapytań, uruchamiane raz dziennie)")
+                    help="odśwież też partię buildów pod matchupy (uruchamiane raz dziennie)")
+    ap.add_argument("--vs-budget", type=int, default=VS_BUDGET, help="ile par odświeżyć w tym przebiegu")
+    ap.add_argument("--prev", default="site/data", help="katalog z poprzednimi danymi (buildy pod matchup)")
     args = ap.parse_args()
 
     requests = 0
@@ -294,24 +297,42 @@ def main():
                 errors.append(f"tierlist/{lane}/{tier}: {e}")
                 print("BŁĄD", errors[-1], flush=True)
 
-    # Buildy pod matchup: VS_TOP najczęstszych przeciwników każdej postaci na każdej roli.
+    # Buildy pod matchup: wszystkie pary z min. VS_MIN_GAMES grami, odświeżane partiami.
     vs_builds = None
     if args.vs_builds:
         vs_builds = {l: {} for l in LANES}
+        targets = []
         for lane in LANES:
             for champ, entry in counters[BUILD_TIER][lane].items():
-                opps = sorted((r for r in entry["vs"] if r[2] >= VS_MIN_GAMES and r[0] != champ), key=lambda r: -r[2])[:VS_TOP]
-                for r in opps:
-                    try:
-                        p = parse_vs_build(get(VS_BUILD.format(champ=champ, vs=r[0], lane=lane, tier=BUILD_TIER)))
-                        if p["lane"] != lane or p["vs"] != r[0]:
-                            raise ValueError(f"strona zwróciła lane={p['lane']} vs={p['vs']}")
-                        b = p["build"]
-                        b["wr"], b["n"] = r[1], r[2]
-                        vs_builds[lane].setdefault(champ, {})[r[0]] = b
-                    except Exception as e:  # noqa: BLE001
-                        errors.append(f"{champ}/vs/{r[0]}/{lane}: {e}")
-                        print("BŁĄD", errors[-1], flush=True)
+                old = {}
+                path = os.path.join(args.prev, "vs", lane, f"{champ}.json")
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        old = json.load(f).get("builds", {})
+                for r in entry["vs"]:
+                    if r[2] < VS_MIN_GAMES or r[0] == champ:
+                        continue
+                    o = old.get(r[0])
+                    if o:
+                        o["wr"], o["n"] = r[1], r[2]
+                        vs_builds[lane].setdefault(champ, {})[r[0]] = o
+                    prio = (0 if not o else 1 if o.get("p") != patch else 2, (o or {}).get("t", ""))
+                    targets.append((prio, lane, champ, r))
+        targets.sort(key=lambda x: x[0])
+        todo = targets[: args.vs_budget]
+        print(f"buildy pod matchup: {len(targets)} par, odświeżam {len(todo)}", flush=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        for _, lane, champ, r in todo:
+            try:
+                p = parse_vs_build(get(VS_BUILD.format(champ=champ, vs=r[0], lane=lane, tier=BUILD_TIER)))
+                if p["lane"] != lane or p["vs"] != r[0]:
+                    raise ValueError(f"strona zwróciła lane={p['lane']} vs={p['vs']}")
+                b = p["build"]
+                b["wr"], b["n"], b["p"], b["t"] = r[1], r[2], patch, stamp
+                vs_builds[lane].setdefault(champ, {})[r[0]] = b
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{champ}/vs/{r[0]}/{lane}: {e}")
+                print("BŁĄD", errors[-1], flush=True)
 
     try:
         assets = ddragon_assets(cid2key)
@@ -328,7 +349,7 @@ def main():
 
     # Kontrola jakości: przerwij bez zapisu, jeśli wynik wygląda na zepsuty.
     min_per_set = 1 if args.limit else 15
-    bad = [k for k, n in sets.items() if n < min_per_set]
+    bad = [k for k, n in sets.items() if n < min_per_set and not k.startswith("vs/")]
     if bad or len(errors) > max(3, requests * 0.1):
         print("PRZERWANO: za mało danych lub za dużo błędów", bad, errors[:10], file=sys.stderr)
         sys.exit(2)
@@ -357,11 +378,17 @@ def main():
     with open(os.path.join(args.out, "tierlist.json"), "w", encoding="utf-8") as f:
         json.dump(tierlist, f, ensure_ascii=False, separators=(",", ":"))
     if vs_builds is not None:
-        os.makedirs(os.path.join(args.out, "vs"), exist_ok=True)
+        index = {}
         for lane in LANES:
-            with open(os.path.join(args.out, "vs", f"{lane}.json"), "w", encoding="utf-8") as f:
-                json.dump({"updated": now, "tier": BUILD_TIER, "builds": vs_builds[lane]}, f,
-                          ensure_ascii=False, separators=(",", ":"))
+            os.makedirs(os.path.join(args.out, "vs", lane), exist_ok=True)
+            index[lane] = {}
+            for champ, opps in vs_builds[lane].items():
+                index[lane][champ] = sorted(opps)
+                with open(os.path.join(args.out, "vs", lane, f"{champ}.json"), "w", encoding="utf-8") as f:
+                    json.dump({"tier": BUILD_TIER, "builds": opps}, f, ensure_ascii=False, separators=(",", ":"))
+        with open(os.path.join(args.out, "vs", "index.json"), "w", encoding="utf-8") as f:
+            json.dump({"updated": now, "tier": BUILD_TIER, "minGames": VS_MIN_GAMES, "champs": index}, f,
+                      ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(args.out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
     print("zapisano", args.out, flush=True)
