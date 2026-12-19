@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LoL matchupy: kontry na top i mid</title>
+<title>LoL matchupy: kontry, buildy i runy</title>
+<link rel="preconnect" href="https://ddragon.leagueoflegends.com">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,14 +16,30 @@
 <main>
   <section class="controls">
     <div class="search">
-      <input id="q" type="search" placeholder="Wpisz postać, np. Ahri" autocomplete="off" spellcheck="false" aria-label="Postać">
-      <ul id="suggest" role="listbox" hidden></ul>
+      <img id="qIcon" class="qicon" alt="" hidden>
+      <input id="q" type="search" placeholder="Wpisz postać, np. A…" autocomplete="off" spellcheck="false" aria-label="Postać">
     </div>
+    <div id="grid" class="grid" role="listbox" aria-label="Postacie"></div>
     <div class="row">
-      <div class="seg" id="lane" role="group" aria-label="Linia">
+      <div class="seg lanes" id="lane" role="group" aria-label="Rola">
         <button data-v="top">Top</button>
+        <button data-v="jungle">Dżungla</button>
         <button data-v="middle">Mid</button>
+        <button data-v="bottom">ADC</button>
+        <button data-v="support">Support</button>
       </div>
+    </div>
+  </section>
+
+  <section id="hero" hidden></section>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button data-v="matchups">Matchupy</button>
+    <button data-v="build">Build i runy</button>
+  </nav>
+
+  <section id="matchups" hidden>
+    <div class="row filters">
       <div class="seg" id="tier" role="group" aria-label="Ranga">
         <button data-v="platinum_plus">Platinum+</button>
         <button data-v="emerald_plus">Emerald+</button>
@@ -39,31 +56,30 @@
         </select>
       </label>
     </div>
-  </section>
-
-  <section id="hero" hidden></section>
-
-  <section class="lists" id="lists" hidden>
-    <div class="col">
-      <h2 class="bad">Kto kontruje <span class="cname"></span></h2>
-      <p class="hint">Winrate przeciwnika w tym matchupie</p>
-      <ol id="counters"></ol>
-      <button class="more" data-list="counters">Pokaż wszystkie</button>
-    </div>
-    <div class="col">
-      <h2 class="good"><span class="cname"></span> wygrywa z</h2>
-      <p class="hint">Winrate <span class="cname"></span> w tym matchupie</p>
-      <ol id="beats"></ol>
-      <button class="more" data-list="beats">Pokaż wszystkie</button>
+    <div class="lists">
+      <div class="col">
+        <h2 class="bad">Kto kontruje <span class="cname"></span></h2>
+        <p class="hint">Winrate przeciwnika w tym matchupie</p>
+        <ol id="counters"></ol>
+        <button class="more" data-list="counters">Pokaż wszystkie</button>
+      </div>
+      <div class="col">
+        <h2 class="good"><span class="cname"></span> wygrywa z</h2>
+        <p class="hint">Winrate <span class="cname"></span> w tym matchupie</p>
+        <ol id="beats"></ol>
+        <button class="more" data-list="beats">Pokaż wszystkie</button>
+      </div>
     </div>
   </section>
+
+  <section id="build" hidden></section>
 
   <p id="empty" class="muted" hidden></p>
 </main>
 
 <footer class="muted">
-  <p>Domyślnie listy są posortowane po winrate w matchupie, bo to on decyduje o wyborze w lobby. <b>Δ</b> to delta Δ2 z LoLalytics: o ile punktów procentowych matchup odbiega od wyniku, którego należałoby się spodziewać po ogólnej sile obu postaci. Lepiej niż sam winrate pokazuje, czy postać naprawdę kontruje, czy jest po prostu silna w tym patchu.</p>
-  <p>Wyszarzone wiersze mają mniej niż 1000 gier, więc traktuj je ostrożnie. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
+  <p>Listy matchupów są domyślnie posortowane po winrate, bo to on decyduje o wyborze w lobby. <b>Δ</b> to delta Δ2 z LoLalytics: o ile punktów procentowych matchup odbiega od wyniku, którego należałoby się spodziewać po ogólnej sile obu postaci. Wyszarzone wiersze mają mniej niż 1000 gier, więc traktuj je ostrożnie.</p>
+  <p>Buildy i runy to najczęściej wybierane zestawy w Platinum+ na danej roli. Dane: <a href="https://lolalytics.com" rel="noopener">lolalytics.com</a>, ikony: Riot Data Dragon. Odświeżane 2× dziennie. Projekt prywatny, niezwiązany z Riot Games.</p>
 </footer>
 <script src="app.js"></script>
 </body>
