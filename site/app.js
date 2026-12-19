@@ -39,16 +39,25 @@ async function loadTierlist() {
   if (!tierlist) tierlist = await (await fetch(`data/tierlist.json?v=${encodeURIComponent(meta.updated)}`)).json();
   return tierlist;
 }
-async function loadVs(lane) {
-  if (!(lane in vsData)) {
+let vsIndex = null;
+const vsFiles = {};
+async function loadVsIndex() {
+  if (!vsIndex) {
     try {
-      const r = await fetch(`data/vs/${lane}.json?v=${encodeURIComponent(meta.updated)}`);
-      vsData[lane] = r.ok ? (await r.json()).builds : {};
-    } catch { vsData[lane] = {}; }
+      const r = await fetch(`data/vs/index.json?v=${encodeURIComponent(meta.updated)}`);
+      vsIndex = r.ok ? await r.json() : { champs: {}, minGames: 1000 };
+    } catch { vsIndex = { champs: {}, minGames: 1000 }; }
   }
-  return vsData[lane];
+  return vsIndex;
 }
-const vsBuild = async (lane, a, b) => (await loadVs(lane))[a]?.[b];
+const hasVs = (lane, a, b) => !!vsIndex?.champs?.[lane]?.[a]?.includes(b);
+async function vsBuild(lane, a, b) {
+  await loadVsIndex();
+  if (!hasVs(lane, a, b)) return null;
+  const key = `${lane}/${a}`;
+  if (!vsFiles[key]) vsFiles[key] = await (await fetch(`data/vs/${lane}/${a}.json?v=${encodeURIComponent(meta.updated)}`)).json();
+  return vsFiles[key].builds[b] || null;
+}
 const lolalyticsVs = (a, b, lane) => `https://lolalytics.com/lol/${a}/vs/${b}/build/?lane=${lane}&vslane=${lane}&tier=${meta.buildTier}`;
 
 // Strzałka zmiany względem poprzedniego patcha.
@@ -160,7 +169,7 @@ async function renderPair(entry) {
       <button class="x" id="pairClose" aria-label="Zamknij">×</button></div>
     <div class="acts">${btn(c, o, mine)}${btn(o, c, theirs)}
       <button class="act" data-open="${o}">${img(champIcon(o))} Pokaż matchupy ${esc(name(o))}</button></div>
-    ${mine || theirs ? "" : `<p class="hint">Ta para nie jest w 5 najczęstszych matchupach, więc build otwiera się na LoLalytics.</p>`}`;
+    ${mine && theirs ? "" : `<p class="hint">Buildy pod matchup liczę dla par z co najmniej 1000 gier. Brakujące otwierają się na LoLalytics.</p>`}`;
   el.hidden = false;
 }
 
@@ -197,25 +206,52 @@ function skillsHtml(order) {
 }
 const stat = (wr, n) => `<small>WR ${fmt(wr)}% · ${games(n)} gier</small>`;
 
-async function renderVsChips() {
-  const opps = Object.keys((await loadVs(state.lane))[state.champ] || {});
-  const chips = $("#vsChips");
-  if (!opps.length) { chips.innerHTML = ""; return; }
-  chips.innerHTML = `<span class="muted">Build pod:</span>
-    <button class="chip${state.vs ? "" : " on"}" data-vs="">Ogólny</button>` +
-    opps.map((o) => `<button class="chip${state.vs === o ? " on" : ""}" data-vs="${o}">${img(champIcon(o))}vs ${esc(name(o))}</button>`).join("") +
-    `<span class="muted chipnote">5 najczęstszych przeciwników</span>`;
+// Wyszukiwarka przeciwnika w zakładce buildu.
+async function vsOptions() {
+  await loadVsIndex();
+  const entry = (await loadTier(meta.buildTier))[state.lane]?.[state.champ];
+  return (entry ? entry.vs : []).filter((r) => r[0] !== state.champ)
+    .map((r) => ({ k: r[0], name: name(r[0]), norm: norm(name(r[0])) + "|" + r[0], n: r[2], has: hasVs(state.lane, state.champ, r[0]) }))
+    .sort((a, b) => b.n - a.n);
+}
+async function renderVsList() {
+  const q = norm($("#vsQ").value);
+  const opts = (await vsOptions()).filter((o) => !q || (q.length === 1 ? o.norm.startsWith(q) : o.norm.includes(q)));
+  if (q) opts.sort((a, b) => (b.norm.startsWith(q) - a.norm.startsWith(q)) || b.n - a.n);
+  $("#vsList").innerHTML = opts.slice(0, 40).map((o, i) => `<li class="${i === 0 && q ? "on" : ""}" data-vs="${o.k}">
+      ${img(champIcon(o.k))}<span class="nm">${esc(o.name)}</span>
+      <span class="muted">${games(o.n)} gier</span>${o.has ? `<span class="tag">build</span>` : ""}</li>`).join("")
+    || `<li class="muted">Brak przeciwnika o tej nazwie na tej roli.</li>`;
+  $("#vsList").hidden = false;
+}
+function renderVsPicker() {
+  const q = $("#vsQ");
+  $("#vsGeneral").classList.toggle("on", !state.vs);
+  if (document.activeElement !== q) q.value = state.vs ? name(state.vs) : "";
+  $("#vsIcon").hidden = !state.vs;
+  if (state.vs) $("#vsIcon").src = champIcon(state.vs);
+  $("#vsClear").hidden = !state.vs;
 }
 
 async function renderBuild() {
   const general = (await loadBuilds())[state.lane]?.[state.champ];
   const el = $("#build");
   if (!general) return false;
-  await renderVsChips();
+  renderVsPicker();
   const vb = state.vs ? await vsBuild(state.lane, state.champ, state.vs) : null;
-  if (state.vs && !vb) state.vs = null;
   const b = vb || general;
-  el.innerHTML = (vb ? `<div class="card wide vshead">${img(champIcon(state.champ))}<b>${esc(name(state.champ))}</b> vs ${img(champIcon(state.vs))}<b>${esc(name(state.vs))}</b>
+  let notice = "";
+  if (state.vs && !vb) {
+    const row = (await loadTier(meta.buildTier))[state.lane]?.[state.champ]?.vs.find((r) => r[0] === state.vs);
+    const n = row ? row[2] : 0;
+    const min = vsIndex.minGames || 1000;
+    notice = `<div class="card wide notice">${img(champIcon(state.champ))}<b>${esc(name(state.champ))}</b> vs ${img(champIcon(state.vs))}<b>${esc(name(state.vs))}</b>
+      <p>${n >= min
+        ? `Build pod ten matchup jeszcze się pobiera (${games(n)} gier), pojawi się po najbliższej porannej aktualizacji.`
+        : `Za mało gier na wiarygodny build pod ten matchup: ${games(n)} w ${TIER_NAME[meta.buildTier]}, próg to ${games(min)}.`}
+      Poniżej build ogólny. <a href="${lolalyticsVs(state.champ, state.vs, state.lane)}" target="_blank" rel="noopener">Zobacz ten matchup na LoLalytics ↗</a></p></div>`;
+  }
+  el.innerHTML = notice + (vb ? `<div class="card wide vshead">${img(champIcon(state.champ))}<b>${esc(name(state.champ))}</b> vs ${img(champIcon(state.vs))}<b>${esc(name(state.vs))}</b>
       <span class="muted">winrate ${fmt(vb.wr)}% · ${games(vb.n)} gier · ${TIER_NAME[meta.buildTier]}</span></div>` : "") + `
     <div class="card">
       <h3>Runy ${stat(b.runes.wr, b.runes.n)}</h3>
@@ -397,10 +433,21 @@ async function init() {
     const op = e.target.closest("[data-open]");
     if (op) { pick(op.dataset.open); window.scrollTo({ top: 0, behavior: "smooth" }); }
   });
-  $("#vsChips").addEventListener("click", (e) => {
-    const c = e.target.closest(".chip");
-    if (c) { state.vs = c.dataset.vs || null; render(); }
+  const vsQ = $("#vsQ");
+  const pickVs = (k) => { state.vs = k || null; $("#vsList").hidden = true; vsQ.blur(); render(); };
+  vsQ.addEventListener("focus", () => { vsQ.select(); renderVsList(); });
+  vsQ.addEventListener("input", renderVsList);
+  vsQ.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const li = $("#vsList li[data-vs]"); if (li && norm(vsQ.value)) pickVs(li.dataset.vs); }
+    else if (e.key === "Escape") { $("#vsList").hidden = true; vsQ.blur(); renderVsPicker(); }
   });
+  vsQ.addEventListener("blur", () => setTimeout(() => { $("#vsList").hidden = true; renderVsPicker(); }, 150));
+  $("#vsList").addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li[data-vs]");
+    if (li) { e.preventDefault(); pickVs(li.dataset.vs); }
+  });
+  $("#vsGeneral").addEventListener("click", () => pickVs(null));
+  $("#vsClear").addEventListener("click", () => pickVs(null));
   $("#tierlist").addEventListener("click", (e) => {
     const th = e.target.closest("th");
     if (th) {
