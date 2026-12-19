@@ -2,9 +2,16 @@ name: Aktualizacja danych
 
 on:
   schedule:
-    # 5:15 i 17:15 UTC = 6:15 i 18:15 czasu polskiego zimą (7:15 i 19:15 latem)
-    - cron: "15 5,17 * * *"
+    # 5:15 i 17:15 UTC = 6:15 i 18:15 czasu polskiego zimą (7:15 i 19:15 latem).
+    # Poranny przebieg pobiera też buildy pod matchupy (dłuższy, ok. 60 min).
+    - cron: "15 5 * * *"
+    - cron: "15 17 * * *"
   workflow_dispatch:
+    inputs:
+      vs_builds:
+        description: "Pobierz też buildy pod matchupy (ok. +35 min)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,7 +24,7 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -27,11 +34,16 @@ jobs:
 
       # Pobiera do katalogu tymczasowego: przy błędzie stare dane na stronie zostają nietknięte.
       - name: Pobierz dane z LoLalytics
-        run: python scraper/scrape.py --out "$RUNNER_TEMP/data"
+        run: |
+          ARGS=""
+          if [ "${{ github.event.schedule }}" = "15 5 * * *" ] || [ "${{ inputs.vs_builds }}" = "true" ]; then
+            ARGS="--vs-builds"
+          fi
+          python scraper/scrape.py --out "$RUNNER_TEMP/data" $ARGS
 
       - name: Zapisz dane w repo
         run: |
-          cp "$RUNNER_TEMP"/data/*.json site/data/
+          cp -r "$RUNNER_TEMP"/data/. site/data/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add site/data
@@ -39,6 +51,7 @@ jobs:
             echo "Brak zmian w danych."
           else
             git commit -m "Dane: $(date -u +'%Y-%m-%d %H:%M') UTC"
+            git pull --rebase origin main
             git push
           fi
 

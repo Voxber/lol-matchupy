@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 
 COUNTERS = "https://lolalytics.com/lol/{champ}/counters/?lane={lane}&vslane={lane}&tier={tier}"
 BUILD = "https://lolalytics.com/lol/{champ}/build/?tier={tier}{lanearg}"
+VS_BUILD = "https://lolalytics.com/lol/{champ}/vs/{vs}/build/?lane={lane}&vslane={lane}&tier={tier}"
+TIERLIST = "https://lolalytics.com/lol/tierlist/?lane={lane}&tier={tier}{patcharg}"
 DDRAGON = "https://ddragon.leagueoflegends.com"
 LANES = ["top", "jungle", "middle", "bottom", "support"]
 TIERS = ["platinum_plus", "emerald_plus"]
@@ -28,6 +30,10 @@ BUILD_TIER = "platinum_plus"
 # Postać trafia do danej linii, jeśli gra tam co najmniej tyle % swoich gier.
 MIN_LANE_SHARE = 3.0
 DELAY_S = 0.7
+# Buildy pod matchup: tyle najczęstszych przeciwników na postać i rolę, z co najmniej tyloma grami.
+VS_TOP = 5
+VS_MIN_GAMES = 300
+TIER_LETTERS = ["", "S+", "S", "S-", "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-"]
 UA = "Mozilla/5.0 (X11; Linux x86_64) lol-matchupy/1.0 (prywatny projekt, 2x dziennie)"
 
 
@@ -98,6 +104,26 @@ def skill_string(order_id):
     return "".join("QWER"[int(d) - 1] for d in str(order_id) if d in "1234")
 
 
+def build_from_summary(s):
+    it = s["items"]
+    top3 = lambda lst: [[x["id"], round(x["wr"], 2), x["n"]] for x in (lst or [])[:3]]
+    if "core" in it:
+        core = {"set": it["core"]["set"], "wr": it["core"]["wr"], "n": it["core"]["n"]}
+    else:  # strona matchupu: item1..item3 osobno
+        parts = [it[k] for k in ("item1", "item2", "item3") if it.get(k)]
+        core = {"set": [x["id"] for x in parts], "items": [[x["id"], round(x["wr"], 2), x["n"]] for x in parts]}
+    return {
+        "runes": {"pri": s["runes"]["set"]["pri"], "sec": s["runes"]["set"]["sec"], "mod": s["runes"]["set"]["mod"],
+                  "wr": s["runes"]["wr"], "n": s["runes"]["n"]},
+        "sums": {"ids": s["sums"]["ids"], "wr": s["sums"]["wr"], "n": s["sums"]["n"]},
+        "skillPriority": s["skillpriority"]["id"],
+        "skillOrder": skill_string(s["skillorder"]["id"]),
+        "start": {"set": it["start"]["set"], "wr": it["start"]["wr"], "n": it["start"]["n"]},
+        "core": core,
+        "item4": top3(it.get("item4")), "item5": top3(it.get("item5")), "item6": top3(it.get("item6")),
+    }
+
+
 def parse_build(html):
     q = QwikState(html)
     ctx = q.get("tier", "patch", "champion", "currentPatch")
@@ -105,26 +131,40 @@ def parse_build(html):
     st = q.get("patch", "defaultLane", "cid", "lane", "queue", "wr", "avgWr", "pr", "n")
     s = q.get("skillpriority", "skillorder", "sums", "runes", "items")
     meta = q.get("patch", "champions", "items", "runes", "spells", "champPath")
-    it = s["items"]
-    top3 = lambda lst: [[x["id"], round(x["wr"], 2), x["n"]] for x in (lst or [])[:3]]
-    build = {
-        "wr": st["wr"], "pr": st["pr"], "n": st["n"], "rank": st.get("rank"), "rankTotal": st.get("rankTotal"),
-        "tier": st.get("tier"),
-        "runes": {"pri": s["runes"]["set"]["pri"], "sec": s["runes"]["set"]["sec"], "mod": s["runes"]["set"]["mod"],
-                  "wr": s["runes"]["wr"], "n": s["runes"]["n"]},
-        "sums": {"ids": s["sums"]["ids"], "wr": s["sums"]["wr"], "n": s["sums"]["n"]},
-        "skillPriority": s["skillpriority"]["id"],
-        "skillOrder": skill_string(s["skillorder"]["id"]),
-        "start": {"set": it["start"]["set"], "wr": it["start"]["wr"], "n": it["start"]["n"]},
-        "core": {"set": it["core"]["set"], "wr": it["core"]["wr"], "n": it["core"]["n"]},
-        "item4": top3(it.get("item4")), "item5": top3(it.get("item5")), "item6": top3(it.get("item6")),
-    }
+    build = {"wr": st["wr"], "pr": st["pr"], "br": st.get("br"), "n": st["n"], "rank": st.get("rank"),
+             "rankTotal": st.get("rankTotal"), "tier": st.get("tier")}
+    build.update(build_from_summary(s))
     return {
         "tier": ctx["tier"], "patch": ctx["patch"], "lane": nav["lane"], "defaultLane": nav["defaultLane"],
         "lanes": nav["lanes"] or {}, "build": build,
         "champions": meta["champions"], "champPath": meta["champPath"],
         "items": meta["items"], "runeNames": meta["runes"], "spells": meta["spells"],
     }
+
+
+def parse_vs_build(html):
+    q = QwikState(html)
+    ctx = q.get("tier", "patch", "champion", "currentPatch", "vs", "vsLane", "lane")
+    s = q.get("skillpriority", "skillorder", "sums", "runes", "items")
+    return {"tier": ctx["tier"], "lane": ctx["lane"], "vs": ctx["vs"], "build": build_from_summary(s)}
+
+
+def parse_tierlist(html, cid2key):
+    q = QwikState(html)
+    ctx = q.get("tier", "patch", "champion", "currentPatch", "lane")
+    block = q.find("queue", "fields", "cid")
+    rows = q.val(block["cid"])
+    out = {}
+    for cid, r in rows.items():
+        key = cid2key.get(str(cid))
+        if key and r.get("tier"):
+            out[key] = r
+    return {"patch": ctx["patch"], "lane": ctx["lane"], "tier": ctx["tier"], "rows": out}
+
+
+def prev_patch(patch):
+    major, minor = (int(x) for x in patch.split("."))
+    return f"{major}.{minor - 1}" if minor > 1 else f"{major - 1}.24"
 
 
 def rows_from(page, cid2key):
@@ -163,6 +203,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="site/data")
     ap.add_argument("--limit", type=int, default=0, help="tylko N pierwszych postaci (test)")
+    ap.add_argument("--vs-builds", action="store_true",
+                    help="pobierz też buildy pod najczęstsze matchupy (ok. +1800 zapytań, uruchamiane raz dziennie)")
     args = ap.parse_args()
 
     requests = 0
@@ -221,6 +263,56 @@ def main():
                     errors.append(f"{champ}/{lane}/{tier}: {e}")
                     print("BŁĄD", errors[-1], flush=True)
 
+    # Tier lista każdej roli dla bieżącego i poprzedniego patcha (strzałki zmian).
+    prev = prev_patch(patch)
+    tierlist = {t: {} for t in TIERS}
+    for tier in TIERS:
+        for lane in LANES:
+            try:
+                cur = parse_tierlist(get(TIERLIST.format(lane=lane, tier=tier, patcharg="")), cid2key)
+                if cur["lane"] != lane or cur["tier"] != tier:
+                    raise ValueError(f"strona zwróciła lane={cur['lane']} tier={cur['tier']}")
+                old = {}
+                try:
+                    o = parse_tierlist(get(TIERLIST.format(lane=lane, tier=tier, patcharg=f"&patch={prev}")), cid2key)
+                    if o["patch"] == prev:
+                        old = o["rows"]
+                except Exception as e:  # noqa: BLE001  brak poprzedniego patcha nie blokuje zapisu
+                    print("uwaga: brak tier listy poprzedniego patcha", lane, tier, e, flush=True)
+                rows = {}
+                for k, r in cur["rows"].items():
+                    if keys and k not in keys:
+                        continue
+                    o = old.get(k)
+                    # [ranking, tier (litery), WR, PR, BR, gry, WR poprzedni, PR poprzedni, ranking poprzedni]
+                    rows[k] = [r["rank"], TIER_LETTERS[r["tier"]] if r["tier"] < len(TIER_LETTERS) else "?",
+                               round(r["wr"], 2), round(r["pr"], 2), round(r["br"], 2), r["games"],
+                               round(o["wr"], 2) if o else None, round(o["pr"], 2) if o else None,
+                               o["rank"] if o else None]
+                tierlist[tier][lane] = rows
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"tierlist/{lane}/{tier}: {e}")
+                print("BŁĄD", errors[-1], flush=True)
+
+    # Buildy pod matchup: VS_TOP najczęstszych przeciwników każdej postaci na każdej roli.
+    vs_builds = None
+    if args.vs_builds:
+        vs_builds = {l: {} for l in LANES}
+        for lane in LANES:
+            for champ, entry in counters[BUILD_TIER][lane].items():
+                opps = sorted((r for r in entry["vs"] if r[2] >= VS_MIN_GAMES and r[0] != champ), key=lambda r: -r[2])[:VS_TOP]
+                for r in opps:
+                    try:
+                        p = parse_vs_build(get(VS_BUILD.format(champ=champ, vs=r[0], lane=lane, tier=BUILD_TIER)))
+                        if p["lane"] != lane or p["vs"] != r[0]:
+                            raise ValueError(f"strona zwróciła lane={p['lane']} vs={p['vs']}")
+                        b = p["build"]
+                        b["wr"], b["n"] = r[1], r[2]
+                        vs_builds[lane].setdefault(champ, {})[r[0]] = b
+                    except Exception as e:  # noqa: BLE001
+                        errors.append(f"{champ}/vs/{r[0]}/{lane}: {e}")
+                        print("BŁĄD", errors[-1], flush=True)
+
     try:
         assets = ddragon_assets(cid2key)
     except Exception as e:  # noqa: BLE001
@@ -229,6 +321,9 @@ def main():
 
     sets = {f"{t}/{l}": len(counters[t][l]) for t in TIERS for l in LANES}
     sets.update({f"build/{l}": len(builds[l]) for l in LANES})
+    sets.update({f"tierlist/{t}/{l}": len(tierlist[t].get(l, {})) for t in TIERS for l in LANES})
+    if vs_builds is not None:
+        sets.update({f"vs/{l}": sum(len(v) for v in vs_builds[l].values()) for l in LANES})
     print(f"zapytań: {requests}, błędów: {len(errors)}, zestawy: {sets}", flush=True)
 
     # Kontrola jakości: przerwij bez zapisu, jeśli wynik wygląda na zepsuty.
@@ -238,24 +333,16 @@ def main():
         print("PRZERWANO: za mało danych lub za dużo błędów", bad, errors[:10], file=sys.stderr)
         sys.exit(2)
 
-    # Słowniki tylko dla przedmiotów i run, które faktycznie występują w buildach.
-    used_items, used_runes = set(), set()
-    for l in LANES:
-        for b in builds[l].values():
-            used_items.update(map(str, b["start"]["set"] + b["core"]["set"]))
-            for k in ("item4", "item5", "item6"):
-                used_items.update(str(x[0]) for x in b[k])
-            used_runes.update(map(str, b["runes"]["pri"] + b["runes"]["sec"] + b["runes"]["mod"]))
-    items = {k: v for k, v in first["items"].items() if k in used_items}
-    runes = {k: v for k, v in assets["runes"].items() if k in used_runes or v.get("tree")}
-    for k in used_runes:  # odłamki statystyk (5001 itd.) nie mają ikon w Data Dragon
-        if k not in runes and k in first["runeNames"]:
-            runes[k] = {"name": first["runeNames"][k]}
+    # Pełne słowniki: buildy pod matchup z poprzednich przebiegów też muszą mieć nazwy.
+    items = first["items"]
+    runes = dict(assets["runes"])
+    for k, v in first["runeNames"].items():  # odłamki statystyk (5001 itd.) nie mają ikon w Data Dragon
+        runes.setdefault(k, {"name": v})
 
     os.makedirs(args.out, exist_ok=True)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = {
-        "updated": now, "patch": patch, "tiers": TIERS, "lanes": LANES, "buildTier": BUILD_TIER,
+        "updated": now, "patch": patch, "prevPatch": prev, "tiers": TIERS, "lanes": LANES, "buildTier": BUILD_TIER,
         "champions": champions,
         "laneShare": {k: {l: v for l, v in s.items() if v >= MIN_LANE_SHARE} for k, s in lane_share.items()},
         "ddragon": {"version": assets["version"], "champ": assets["champ"], "spell": assets["spell"]},
@@ -267,6 +354,14 @@ def main():
             json.dump(counters[tier], f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(args.out, "builds.json"), "w", encoding="utf-8") as f:
         json.dump(builds, f, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(args.out, "tierlist.json"), "w", encoding="utf-8") as f:
+        json.dump(tierlist, f, ensure_ascii=False, separators=(",", ":"))
+    if vs_builds is not None:
+        os.makedirs(os.path.join(args.out, "vs"), exist_ok=True)
+        for lane in LANES:
+            with open(os.path.join(args.out, "vs", f"{lane}.json"), "w", encoding="utf-8") as f:
+                json.dump({"updated": now, "tier": BUILD_TIER, "builds": vs_builds[lane]}, f,
+                          ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(args.out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
     print("zapisano", args.out, flush=True)
